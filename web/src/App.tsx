@@ -91,7 +91,7 @@ export const TEA_ORDER: TeaType[] = ["green", "white", "oolong", "black", "herba
 export interface BrewRecord {
   id: string;
   teaType: TeaType;
-  startedAt: number; // ms timestamp
+  startedAt: number;
   durationSec: number;
   tempC: number;
 }
@@ -100,18 +100,20 @@ const HISTORY_NS = "tea-timer";
 const HISTORY_KEY = "brew-history";
 const MAX_HISTORY = 50;
 
-function validateHistory(v: unknown): v is BrewRecord[] {
-  if (!Array.isArray(v)) return false;
-  return v.every(
-    (r) =>
-      typeof r === "object" &&
-      r !== null &&
-      typeof (r as BrewRecord).id === "string" &&
-      typeof (r as BrewRecord).teaType === "string" &&
-      typeof (r as BrewRecord).startedAt === "number" &&
-      typeof (r as BrewRecord).durationSec === "number" &&
-      typeof (r as BrewRecord).tempC === "number"
+function isBrewRecord(r: unknown): r is BrewRecord {
+  if (typeof r !== "object" || r === null) return false;
+  const rec = r as Record<string, unknown>;
+  return (
+    typeof rec.id === "string" &&
+    typeof rec.teaType === "string" &&
+    typeof rec.startedAt === "number" &&
+    typeof rec.durationSec === "number" &&
+    typeof rec.tempC === "number"
   );
+}
+
+function validateHistory(v: unknown): v is BrewRecord[] {
+  return Array.isArray(v) && v.every(isBrewRecord);
 }
 
 function loadHistory(): BrewRecord[] {
@@ -143,7 +145,7 @@ function formatDate(ts: number): string {
 
 // ─── Chime (Web Audio API) ────────────────────────────────────────────────────
 
-function playChime() {
+function playChime(): void {
   try {
     const ctx = new AudioContext();
     const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
@@ -193,7 +195,7 @@ function TimerRing({
   color,
   done,
 }: {
-  progress: number; // 0–1, 1 = full
+  progress: number;
   color: string;
   done: boolean;
 }) {
@@ -209,9 +211,7 @@ function TimerRing({
       aria-hidden="true"
       className={done ? "brew-complete" : ""}
     >
-      {/* Track */}
       <circle cx="100" cy="100" r={r} fill="none" stroke="var(--line)" strokeWidth="10" />
-      {/* Progress */}
       <circle
         cx="100"
         cy="100"
@@ -234,20 +234,20 @@ function Steam({ active }: { active: boolean }) {
   if (!active) return null;
   return (
     <div className="flex gap-3 justify-center mb-1 h-8 overflow-hidden" aria-hidden="true">
-      <svg width="8" height="28" viewBox="0 0 8 28" className="steam-1" style={{ fill: "var(--muted)", opacity: 0.5 }}>
-        <path d="M4 28 Q8 21 4 14 Q0 7 4 0" stroke="var(--muted)" strokeWidth="2" fill="none" strokeLinecap="round"/>
+      <svg width="8" height="28" viewBox="0 0 8 28" className="steam-1">
+        <path d="M4 28 Q8 21 4 14 Q0 7 4 0" stroke="var(--muted)" strokeWidth="2" fill="none" strokeLinecap="round" />
       </svg>
-      <svg width="8" height="28" viewBox="0 0 8 28" className="steam-2" style={{ fill: "var(--muted)", opacity: 0.5 }}>
-        <path d="M4 28 Q0 21 4 14 Q8 7 4 0" stroke="var(--muted)" strokeWidth="2" fill="none" strokeLinecap="round"/>
+      <svg width="8" height="28" viewBox="0 0 8 28" className="steam-2">
+        <path d="M4 28 Q0 21 4 14 Q8 7 4 0" stroke="var(--muted)" strokeWidth="2" fill="none" strokeLinecap="round" />
       </svg>
-      <svg width="8" height="28" viewBox="0 0 8 28" className="steam-3" style={{ fill: "var(--muted)", opacity: 0.5 }}>
-        <path d="M4 28 Q8 21 4 14 Q0 7 4 0" stroke="var(--muted)" strokeWidth="2" fill="none" strokeLinecap="round"/>
+      <svg width="8" height="28" viewBox="0 0 8 28" className="steam-3">
+        <path d="M4 28 Q8 21 4 14 Q0 7 4 0" stroke="var(--muted)" strokeWidth="2" fill="none" strokeLinecap="round" />
       </svg>
     </div>
   );
 }
 
-// ─── Shared state (lifted to App) ─────────────────────────────────────────────
+// ─── Shared timer state ───────────────────────────────────────────────────────
 
 interface TimerState {
   teaType: TeaType;
@@ -265,7 +265,7 @@ function TimerScreen({
   onBrewComplete,
 }: {
   timer: TimerState | null;
-  setTimer: (t: TimerState | null) => void;
+  setTimer: React.Dispatch<React.SetStateAction<TimerState | null>>;
   onBrewComplete: (record: BrewRecord) => void;
 }) {
   const toast = useToast();
@@ -273,17 +273,22 @@ function TimerScreen({
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTsRef = useRef<number>(0);
   const brewIdRef = useRef<string>("");
+  const onBrewCompleteRef = useRef(onBrewComplete);
+  onBrewCompleteRef.current = onBrewComplete;
 
   // Tick
   useEffect(() => {
-    if (!timer?.running) return;
+    if (!timer?.running) {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      return;
+    }
     intervalRef.current = setInterval(() => {
       setTimer((prev) => {
         if (!prev || !prev.running) return prev;
         const next = prev.remainingSec - 1;
         if (next <= 0) {
           playChime();
-          onBrewComplete({
+          onBrewCompleteRef.current({
             id: brewIdRef.current,
             teaType: prev.teaType,
             startedAt: startTsRef.current,
@@ -298,9 +303,11 @@ function TimerScreen({
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [timer?.running, onBrewComplete, setTimer]);
+  }, [timer?.running, setTimer]);
 
   const profile = TEA_PROFILES[selected];
+  const activeProfile = timer ? TEA_PROFILES[timer.teaType] : profile;
+  const progress = timer ? (timer.totalSec - timer.remainingSec) / timer.totalSec : 0;
 
   function startBrew() {
     const p = TEA_PROFILES[selected];
@@ -317,19 +324,13 @@ function TimerScreen({
   }
 
   function pauseResume() {
-    if (!timer) return;
-    setTimer({ ...timer, running: !timer.running });
+    setTimer((prev) => (prev ? { ...prev, running: !prev.running } : prev));
   }
 
   function stopBrew() {
     if (intervalRef.current) clearInterval(intervalRef.current);
     setTimer(null);
   }
-
-  const activeProfile = timer ? TEA_PROFILES[timer.teaType] : profile;
-  const progress = timer
-    ? (timer.totalSec - timer.remainingSec) / timer.totalSec
-    : 0;
 
   return (
     <div className="max-w-lg mx-auto px-4 pb-8">
@@ -377,10 +378,15 @@ function TimerScreen({
         <div className="flex items-center gap-3 mb-3">
           <span className="text-4xl">{activeProfile.emoji}</span>
           <div>
-            <h2 className="text-xl font-bold" style={{ fontFamily: "Fraunces, serif", color: activeProfile.color }}>
+            <h2
+              className="text-xl font-bold"
+              style={{ fontFamily: "Fraunces, serif", color: activeProfile.color }}
+            >
               {activeProfile.name}
             </h2>
-            <p className="text-xs" style={{ color: "var(--muted)" }}>{activeProfile.notes}</p>
+            <p className="text-xs" style={{ color: "var(--muted)" }}>
+              {activeProfile.notes}
+            </p>
           </div>
         </div>
         <div className="flex gap-4">
@@ -395,21 +401,20 @@ function TimerScreen({
         </div>
       </div>
 
-      {/* Timer display */}
+      {/* Timer ring */}
       <div className="flex flex-col items-center mb-6">
         <Steam active={timer !== null && !timer.done} />
         <div className="relative flex items-center justify-center">
-          <TimerRing
-            progress={progress}
-            color={activeProfile.color}
-            done={timer?.done ?? false}
-          />
+          <TimerRing progress={progress} color={activeProfile.color} done={timer?.done ?? false} />
           <div className="absolute flex flex-col items-center">
             {timer ? (
               <>
                 <span
                   className={`text-4xl font-bold tabular-nums ${timer.running && !timer.done ? "timer-pulse" : ""}`}
-                  style={{ fontFamily: "Fraunces, serif", color: timer.done ? activeProfile.color : "var(--ink)" }}
+                  style={{
+                    fontFamily: "Fraunces, serif",
+                    color: timer.done ? activeProfile.color : "var(--ink)",
+                  }}
                 >
                   {timer.done ? "Done!" : formatTime(timer.remainingSec)}
                 </span>
@@ -419,11 +424,16 @@ function TimerScreen({
                   </span>
                 )}
                 {timer.done && (
-                  <span className="text-xs mt-1" style={{ color: "var(--muted)" }}>enjoy your tea ☕</span>
+                  <span className="text-xs mt-1" style={{ color: "var(--muted)" }}>
+                    enjoy your tea ☕
+                  </span>
                 )}
               </>
             ) : (
-              <span className="text-4xl font-bold" style={{ fontFamily: "Fraunces, serif", color: "var(--muted)" }}>
+              <span
+                className="text-4xl font-bold"
+                style={{ fontFamily: "Fraunces, serif", color: "var(--muted)" }}
+              >
                 {formatTime(profile.steepSec)}
               </span>
             )}
@@ -456,9 +466,15 @@ function TimerScreen({
                 }}
               >
                 {timer.running ? (
-                  <><Icon d="M6 4h4v16H6zM14 4h4v16h-4z" size={18} />Pause</>
+                  <>
+                    <Icon d="M6 4h4v16H6zM14 4h4v16h-4z" size={18} />
+                    Pause
+                  </>
                 ) : (
-                  <><Icon d="M5 3l14 9-14 9V3z" size={18} />Resume</>
+                  <>
+                    <Icon d="M5 3l14 9-14 9V3z" size={18} />
+                    Resume
+                  </>
                 )}
               </button>
             )}
@@ -484,7 +500,13 @@ function TimerScreen({
 
 // ─── History Screen ───────────────────────────────────────────────────────────
 
-function HistoryScreen({ history, onClear }: { history: BrewRecord[]; onClear: () => void }) {
+function HistoryScreen({
+  history,
+  onClear,
+}: {
+  history: BrewRecord[];
+  onClear: () => void;
+}) {
   const toast = useToast();
 
   function handleClear() {
@@ -497,7 +519,10 @@ function HistoryScreen({ history, onClear }: { history: BrewRecord[]; onClear: (
       <PageHeader title="Brew History" />
 
       {history.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 gap-3" style={{ color: "var(--muted)" }}>
+        <div
+          className="flex flex-col items-center justify-center py-20 gap-3"
+          style={{ color: "var(--muted)" }}
+        >
           <span className="text-5xl">🫖</span>
           <p className="text-base font-semibold">No brews yet</p>
           <p className="text-sm text-center">Start your first brew on the Timer screen.</p>
@@ -527,7 +552,9 @@ function HistoryScreen({ history, onClear }: { history: BrewRecord[]; onClear: (
                 >
                   <span className="text-3xl">{p.emoji}</span>
                   <div className="flex-1 min-w-0">
-                    <p className="font-bold text-sm" style={{ color: "var(--ink)" }}>{p.name}</p>
+                    <p className="font-bold text-sm" style={{ color: "var(--ink)" }}>
+                      {p.name}
+                    </p>
                     <p className="text-xs" style={{ color: "var(--muted)" }}>
                       {formatTime(rec.durationSec)} steep · {rec.tempC}°C
                     </p>
@@ -545,7 +572,16 @@ function HistoryScreen({ history, onClear }: { history: BrewRecord[]; onClear: (
   );
 }
 
-// ─── AI Connect Screen ────────────────────────────────────────────────────────
+// ─── AI Screen ────────────────────────────────────────────────────────────────
+
+interface AITool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  readOnly: boolean;
+  destructive: boolean;
+  handler: (args: Record<string, unknown>) => Promise<unknown>;
+}
 
 function AIScreen({
   timer,
@@ -554,7 +590,7 @@ function AIScreen({
   onBrewComplete,
 }: {
   timer: TimerState | null;
-  setTimer: (t: TimerState | null) => void;
+  setTimer: React.Dispatch<React.SetStateAction<TimerState | null>>;
   history: BrewRecord[];
   onBrewComplete: (r: BrewRecord) => void;
 }) {
@@ -562,7 +598,6 @@ function AIScreen({
   const [sessionActive, setSessionActive] = useState(false);
   const sessionRef = useRef<{ stop: () => void } | null>(null);
 
-  // Keep a ref to latest values for use in tool handlers
   const timerRef = useRef(timer);
   const historyRef = useRef(history);
   const onBrewCompleteRef = useRef(onBrewComplete);
@@ -574,14 +609,14 @@ function AIScreen({
   const startTsRef = useRef<number>(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Mirror the timer tick for AI-started brews
+  // Tick for AI-started brews
   useEffect(() => {
     if (!timer?.running) {
       if (intervalRef.current) clearInterval(intervalRef.current);
       return;
     }
     intervalRef.current = setInterval(() => {
-      setTimer((prev: TimerState | null) => {
+      setTimer((prev) => {
         if (!prev || !prev.running) return prev;
         const next = prev.remainingSec - 1;
         if (next <= 0) {
@@ -605,112 +640,131 @@ function AIScreen({
 
   async function connect() {
     try {
-      const session = await fas.runtime.expose({
-        label: "Tea Timer AI",
-        onStatus: (s: string) => setStatus(s),
-        tools: [
-          {
-            name: "list_tea_types",
-            description: "List all available tea types with their recommended steep time and water temperature.",
-            inputSchema: { type: "object", properties: {}, required: [] },
-            readOnly: true,
-            destructive: false,
-            handler: async () => {
-              return TEA_ORDER.map((id) => {
-                const p = TEA_PROFILES[id];
-                return {
-                  id: p.id,
-                  name: p.name,
-                  tempC: p.tempC,
-                  tempF: p.tempF,
-                  steepSeconds: p.steepSec,
-                  notes: p.notes,
-                };
-              });
-            },
-          },
-          {
-            name: "start_brew",
-            description: "Start a brew timer for a given tea type. Stops any existing brew first.",
-            inputSchema: {
-              type: "object",
-              properties: {
-                teaType: {
-                  type: "string",
-                  enum: TEA_ORDER,
-                  description: "The tea type to brew: green, white, oolong, black, or herbal.",
-                },
-              },
-              required: ["teaType"],
-            },
-            readOnly: false,
-            destructive: false,
-            handler: async ({ teaType }: { teaType: string }) => {
-              const id = teaType as TeaType;
-              if (!TEA_PROFILES[id]) {
-                return { error: `Unknown tea type "${teaType}". Use one of: ${TEA_ORDER.join(", ")}.` };
-              }
+      const tools: AITool[] = [
+        {
+          name: "list_tea_types",
+          description:
+            "List all available tea types with their recommended steep time and water temperature.",
+          inputSchema: { type: "object", properties: {}, required: [] },
+          readOnly: true,
+          destructive: false,
+          handler: async (_args: Record<string, unknown>) => {
+            return TEA_ORDER.map((id) => {
               const p = TEA_PROFILES[id];
-              startBrewIdRef.current = `${id}-${Date.now()}`;
-              startTsRef.current = Date.now();
-              setTimer({
-                teaType: id,
-                totalSec: p.steepSec,
-                remainingSec: p.steepSec,
-                running: true,
-                done: false,
-              });
-              return { started: true, teaType: p.name, steepSeconds: p.steepSec, tempC: p.tempC };
-            },
-          },
-          {
-            name: "stop_brew",
-            description: "Stop the current brew timer.",
-            inputSchema: { type: "object", properties: {}, required: [] },
-            readOnly: false,
-            destructive: false,
-            handler: async () => {
-              const t = timerRef.current;
-              if (!t) return { error: "No brew is currently running." };
-              setTimer(null);
-              return { stopped: true, teaType: TEA_PROFILES[t.teaType].name };
-            },
-          },
-          {
-            name: "get_timer_status",
-            description: "Get the current state of the brew timer.",
-            inputSchema: { type: "object", properties: {}, required: [] },
-            readOnly: true,
-            destructive: false,
-            handler: async () => {
-              const t = timerRef.current;
-              if (!t) return { active: false };
               return {
-                active: true,
-                teaType: TEA_PROFILES[t.teaType].name,
-                remainingSeconds: t.remainingSec,
-                totalSeconds: t.totalSec,
-                running: t.running,
-                done: t.done,
+                id: p.id,
+                name: p.name,
+                tempC: p.tempC,
+                tempF: p.tempF,
+                steepSeconds: p.steepSec,
+                notes: p.notes,
               };
-            },
+            });
           },
-          {
-            name: "get_brew_history",
-            description: "Return the most recent brew history records (up to 20).",
-            inputSchema: { type: "object", properties: {}, required: [] },
-            readOnly: true,
-            destructive: false,
-            handler: async () => {
-              return historyRef.current.slice(-20).reverse().map((r) => ({
+        },
+        {
+          name: "start_brew",
+          description:
+            "Start a brew timer for a given tea type. Stops any existing brew first.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              teaType: {
+                type: "string",
+                enum: TEA_ORDER,
+                description:
+                  "The tea type to brew: green, white, oolong, black, or herbal.",
+              },
+            },
+            required: ["teaType"],
+          },
+          readOnly: false,
+          destructive: false,
+          handler: async (args: Record<string, unknown>) => {
+            const teaType = args.teaType as string;
+            if (!TEA_ORDER.includes(teaType as TeaType)) {
+              return {
+                error: `Unknown tea type "${teaType}". Use one of: ${TEA_ORDER.join(", ")}.`,
+              };
+            }
+            const id = teaType as TeaType;
+            const p = TEA_PROFILES[id];
+            startBrewIdRef.current = `${id}-${Date.now()}`;
+            startTsRef.current = Date.now();
+            setTimer({
+              teaType: id,
+              totalSec: p.steepSec,
+              remainingSec: p.steepSec,
+              running: true,
+              done: false,
+            });
+            return {
+              started: true,
+              teaType: p.name,
+              steepSeconds: p.steepSec,
+              tempC: p.tempC,
+            };
+          },
+        },
+        {
+          name: "stop_brew",
+          description: "Stop the current brew timer.",
+          inputSchema: { type: "object", properties: {}, required: [] },
+          readOnly: false,
+          destructive: false,
+          handler: async (_args: Record<string, unknown>) => {
+            const t = timerRef.current;
+            if (!t) {
+              return { error: "No brew is currently running." };
+            }
+            setTimer(null);
+            return { stopped: true, teaType: TEA_PROFILES[t.teaType].name };
+          },
+        },
+        {
+          name: "get_timer_status",
+          description: "Get the current state of the brew timer.",
+          inputSchema: { type: "object", properties: {}, required: [] },
+          readOnly: true,
+          destructive: false,
+          handler: async (_args: Record<string, unknown>) => {
+            const t = timerRef.current;
+            if (!t) return { active: false };
+            return {
+              active: true,
+              teaType: TEA_PROFILES[t.teaType].name,
+              remainingSeconds: t.remainingSec,
+              totalSeconds: t.totalSec,
+              running: t.running,
+              done: t.done,
+            };
+          },
+        },
+        {
+          name: "get_brew_history",
+          description:
+            "Return the most recent brew history records (up to 20).",
+          inputSchema: { type: "object", properties: {}, required: [] },
+          readOnly: true,
+          destructive: false,
+          handler: async (_args: Record<string, unknown>) => {
+            return historyRef.current
+              .slice(-20)
+              .reverse()
+              .map((r) => ({
                 teaType: TEA_PROFILES[r.teaType]?.name ?? r.teaType,
                 startedAt: new Date(r.startedAt).toISOString(),
                 durationSeconds: r.durationSec,
                 tempC: r.tempC,
               }));
-            },
           },
-        ],
+        },
+      ];
+
+      const session = await fas.runtime.expose({
+        label: "Tea Timer AI",
+        onStatus: (s: string) => setStatus(s),
+        tools,
       });
       sessionRef.current = session;
       setSessionActive(true);
@@ -727,18 +781,30 @@ function AIScreen({
     setStatus("disconnected");
   }
 
-  // Cleanup on unmount
-  useEffect(() => () => { sessionRef.current?.stop(); }, []);
+  useEffect(
+    () => () => {
+      sessionRef.current?.stop();
+    },
+    []
+  );
 
   return (
     <div className="max-w-lg mx-auto px-4 pb-8">
       <PageHeader title="Remote AI" />
 
-      <div className="rounded-2xl p-6 mb-6" style={{ background: "var(--panel)", border: "1px solid var(--line)" }}>
+      <div
+        className="rounded-2xl p-6 mb-6"
+        style={{ background: "var(--panel)", border: "1px solid var(--line)" }}
+      >
         <div className="flex items-center gap-3 mb-4">
           <span className="text-3xl">🤖</span>
           <div>
-            <h2 className="font-bold text-base" style={{ fontFamily: "Fraunces, serif" }}>Connect Remote AI</h2>
+            <h2
+              className="font-bold text-base"
+              style={{ fontFamily: "Fraunces, serif" }}
+            >
+              Connect Remote AI
+            </h2>
             <p className="text-xs" style={{ color: "var(--muted)" }}>
               Let your AI assistant control the tea timer
             </p>
@@ -747,11 +813,14 @@ function AIScreen({
 
         <p className="text-sm mb-5" style={{ color: "var(--muted)" }}>
           Connect an AI assistant (ChatGPT, Claude, etc.) via{" "}
-          <span className="font-semibold" style={{ color: "var(--ink)" }}>mcp.freeappstore.online/mcp</span>.
-          Once connected, your AI can list tea types, start or stop a brew, and read your brew history.
+          <span className="font-semibold" style={{ color: "var(--ink)" }}>
+            mcp.freeappstore.online/mcp
+          </span>
+          . Once connected, your AI can list tea types, start or stop a brew,
+          and read your brew history.
         </p>
 
-        {/* Status */}
+        {/* Status indicator */}
         <div className="flex items-center gap-2 mb-5 text-sm font-semibold">
           <span
             className="inline-block w-2.5 h-2.5 rounded-full"
@@ -789,7 +858,12 @@ function AIScreen({
           <button
             onClick={disconnect}
             className="w-full py-3 rounded-xl font-bold border-2 transition-colors"
-            style={{ borderColor: "var(--danger)", color: "var(--danger)", background: "transparent", minHeight: 44 }}
+            style={{
+              borderColor: "var(--danger)",
+              color: "var(--danger)",
+              background: "transparent",
+              minHeight: 44,
+            }}
           >
             Stop Session
           </button>
@@ -797,20 +871,47 @@ function AIScreen({
       </div>
 
       {/* Available tools */}
-      <div className="rounded-2xl p-5" style={{ background: "var(--panel)", border: "1px solid var(--line)" }}>
-        <h3 className="font-bold text-sm mb-3" style={{ color: "var(--ink)" }}>Available AI tools</h3>
+      <div
+        className="rounded-2xl p-5"
+        style={{ background: "var(--panel)", border: "1px solid var(--line)" }}
+      >
+        <h3 className="font-bold text-sm mb-3" style={{ color: "var(--ink)" }}>
+          Available AI tools
+        </h3>
         <ul className="flex flex-col gap-2">
           {[
-            { icon: "🍵", name: "list_tea_types", desc: "List all tea types with temperatures & steep times" },
-            { icon: "▶️", name: "start_brew", desc: "Start a brew timer for a chosen tea" },
-            { icon: "⏹️", name: "stop_brew", desc: "Stop the current brew timer" },
-            { icon: "⏱️", name: "get_timer_status", desc: "Check the current timer state" },
-            { icon: "📋", name: "get_brew_history", desc: "Read the recent brew history" },
+            {
+              icon: "🍵",
+              name: "list_tea_types",
+              desc: "List all tea types with temperatures & steep times",
+            },
+            {
+              icon: "▶️",
+              name: "start_brew",
+              desc: "Start a brew timer for a chosen tea",
+            },
+            {
+              icon: "⏹️",
+              name: "stop_brew",
+              desc: "Stop the current brew timer",
+            },
+            {
+              icon: "⏱️",
+              name: "get_timer_status",
+              desc: "Check the current timer state",
+            },
+            {
+              icon: "📋",
+              name: "get_brew_history",
+              desc: "Read the recent brew history",
+            },
           ].map((t) => (
             <li key={t.name} className="flex items-start gap-3 text-sm">
               <span className="text-base mt-0.5">{t.icon}</span>
               <div>
-                <span className="font-semibold" style={{ color: "var(--ink)" }}>{t.name}</span>
+                <span className="font-semibold" style={{ color: "var(--ink)" }}>
+                  {t.name}
+                </span>
                 <span style={{ color: "var(--muted)" }}> — {t.desc}</span>
               </div>
             </li>
@@ -828,19 +929,25 @@ const NAV: NavItem[] = [
     label: "Timer",
     href: "/",
     title: "Tea Timer",
-    icon: <Icon d="M12 2a10 10 0 1 0 0 20A10 10 0 0 0 12 2zm0 5v5l3 3" />,
+    icon: (
+      <Icon d="M12 2a10 10 0 1 0 0 20A10 10 0 0 0 12 2zm0 5v5l3 3" />
+    ),
   },
   {
     label: "History",
     href: "/history",
     title: "Brew History — Tea Timer",
-    icon: <Icon d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />,
+    icon: (
+      <Icon d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+    ),
   },
   {
     label: "AI",
     href: "/ai",
     title: "Remote AI — Tea Timer",
-    icon: <Icon d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h1a7 7 0 0 1 7-7h1V5.73A2 2 0 0 1 10 4a2 2 0 0 1 2-2zM9 14a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" />,
+    icon: (
+      <Icon d="M9.5 2A2.5 2.5 0 0 1 12 4.5v.5h1a7 7 0 0 1 7 7v1h1a1 1 0 0 1 0 2h-1v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1H2a1 1 0 0 1 0-2h1v-1a7 7 0 0 1 7-7h1v-.5A2.5 2.5 0 0 1 9.5 2zM9 14a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" />
+    ),
   },
 ];
 
@@ -848,17 +955,12 @@ const ABOUT = `Tea Timer helps you brew the perfect cup every time. Pick your te
 
 Built with ♥ for tea lovers everywhere.`;
 
-// ─── App ──────────────────────────────────────────────────────────────────────
+// ─── App root ─────────────────────────────────────────────────────────────────
 
 export default function App() {
   const [path, setPath] = useState(() => window.location.pathname);
-  const [timer, setTimerState] = useState<TimerState | null>(null);
+  const [timer, setTimer] = useState<TimerState | null>(null);
   const [history, setHistory] = useState<BrewRecord[]>(() => loadHistory());
-
-  // Wrap setTimer so both Timer and AI screens share one state
-  const setTimer = useCallback((t: TimerState | null) => {
-    setTimerState(t);
-  }, []);
 
   const handleBrewComplete = useCallback((record: BrewRecord) => {
     setHistory((prev) => {
