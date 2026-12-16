@@ -1,0 +1,21 @@
+{
+  "name": "tea-timer",
+  "private": true,
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp"
+    ]
+  },
+  "scripts": {
+    "dev": "pnpm --filter @tea-timer/web dev",
+    "build": "pnpm --filter @tea-timer/web build",
+    "preview": "pnpm --filter @tea-timer/web preview",
+    "typecheck": "pnpm --filter @tea-timer/web exec tsc -b",
+    "test": "pnpm --filter @tea-timer/web test"
+  }
+}
